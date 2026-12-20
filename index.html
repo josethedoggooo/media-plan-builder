@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Media Plan Builder</title>
+<meta name="description" content="Plan a digital campaign: budgets, dates, forecasts, campaign names and tracked links. Free, open source, and nothing leaves your browser.">
+<link rel="stylesheet" href="style.css">
+<style>
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px; align-items:end; }
+.wide { grid-column:span 2; }
+.line { border:1px solid var(--line); border-radius:8px; background:#fff; padding:16px; margin-bottom:16px; }
+.line legend { font-size:1rem; margin-bottom:8px; }
+.out { margin:14px 0 4px; font-variant-numeric:tabular-nums; } .out code { overflow-wrap:anywhere; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:16px; margin:0 0 20px; }
+.stats dt { color:var(--slate); font-size:.875rem; } .stats dd { margin:0; font-size:1.4rem; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.over { color:#B3261E; }
+.scroll { overflow-x:auto; margin-bottom:20px; }
+table { border-collapse:collapse; width:100%; font-size:.875rem; font-variant-numeric:tabular-nums; }
+caption { text-align:left; font-weight:700; padding-bottom:8px; }
+th, td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+th:first-child, td:first-child { text-align:left; } thead th { border-bottom:2px solid var(--ink); vertical-align:bottom; }
+td.on { background:#DCE5FF; }
+@media (max-width:420px) { .wide { grid-column:auto; } }
+@media print { @page { size:landscape; } table { font-size:8pt; } th, td { padding:4px; white-space:normal; } .scroll { overflow:visible; } td.on { print-color-adjust:exact; -webkit-print-color-adjust:exact; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Media Plan Builder</h1>
+  <p>Split a budget across channels, see what it should deliver, and leave with campaign names and tracked links ready to use.</p>
+  <p class="muted">Forecasts use only the prices and rates you type in. Your plan stays in this browser. Nothing is uploaded.</p>
+  <div class="bar">
+    <label class="file">Open a plan or campaign brief<input type="file" id="open" accept=".json,application/json"></label>
+    <button type="button" id="example">See an example</button>
+    <button type="button" id="clear">Start again</button>
+  </div>
+  <div role="status" id="status"></div>
+</header>
+<main>
+  <form id="form" class="no-print" autocomplete="off">
+    <fieldset><legend>The plan</legend><div class="grid" id="plan"></div></fieldset>
+    <fieldset><legend>Channels</legend><div id="lines"></div><button type="button" id="add">Add a line</button></fieldset>
+  </form>
+  <div class="bar no-print">
+    <button type="button" class="main" id="print">Print or save as PDF</button>
+    <button type="button" id="csv">Download spreadsheet (CSV)</button>
+    <button type="button" id="save">Save file</button>
+  </div>
+  <section class="panel" aria-label="Your media plan"><h2 id="title"></h2><p class="muted" id="dates"></p><dl class="stats" id="stats"></dl><div id="tables"></div></section>
+  <section class="panel no-print"><h2 id="checkTitle"></h2><ul class="gaps" id="checks"></ul></section>
+</main>
+<footer><p>Free and open source under the MIT licence. Made by <a href="https://made-wit.com">MADE/WIT</a>.</p></footer>
+<script src="plan.js"></script>
+<script>
+const $ = id => document.getElementById(id), KEY = 'media-plan';
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const say = t => { $('status').textContent = t; };
+let plan;
+
+const PLAN_FIELDS = [['client', 'Client'], ['campaign', 'Plan name', 'text', 'wide'], ['currency', 'Currency', Plan.CURRENCIES], ['budget', 'Total media budget', 'number'], ['fee', 'Agency fee, % of media', 'number'], ['start', 'Start', 'date'], ['end', 'End', 'date'], ['url', 'Landing page', 'url', 'wide']];
+const LINE_FIELDS = [['channel', 'Channel', Object.keys(Plan.CHANNELS)], ['market', 'Market'], ['label', 'Label (optional)'], ['objective', 'Objective', Plan.OBJECTIVES], ['start', 'Start', 'date'], ['end', 'End', 'date'], ['budget', 'Budget', 'number'], ['buy', 'Priced by', ['CPM', 'CPC']], ['price', 'Expected price', 'number'], ['ctr', 'Click rate (CTR), %', 'number'], ['rate', 'Clicks that convert, %', 'number']];
+
+function field(obj, id, [key, label, type = 'text', cls = '']) {
+  const input = Array.isArray(type) ? el('select', {}, ...type.map(o => el('option', { textContent: o }))) : el('input', { type });
+  if (type === 'number') { input.min = 0; input.step = 'any'; }
+  input.id = `${id}-${key}`; input.value = obj[key];
+  input.oninput = () => { obj[key] = input.value; update(); };
+  return el('div', { className: cls }, el('label', { htmlFor: input.id, textContent: label }), input);
+}
+function build() {
+  $('plan').replaceChildren(...PLAN_FIELDS.map(f => field(plan, 'p', f)));
+  $('lines').replaceChildren(...plan.lines.map((l, i) => {
+    const copy = el('button', { type: 'button', textContent: 'Duplicate' }), remove = el('button', { type: 'button', textContent: 'Remove' });
+    copy.setAttribute('aria-label', `Duplicate line ${i + 1}`); remove.setAttribute('aria-label', `Remove line ${i + 1}`);
+    copy.onclick = () => addLine({ ...l }, i + 1);
+    remove.onclick = () => { plan.lines.splice(i, 1); build(); $('add').focus(); };
+    return el('fieldset', { className: 'line' }, el('legend', { textContent: `Line ${i + 1}` }), el('div', { className: 'grid' }, ...LINE_FIELDS.map(f => field(l, 'l' + i, f))), el('div', { className: 'out', id: 'out-' + i }), el('div', { className: 'bar' }, copy, remove));
+  }));
+  update();
+}
+function addLine(l, at = plan.lines.length) {
+  if (plan.lines.length >= Plan.MAX_LINES) return say(`A plan can have up to ${Plan.MAX_LINES} lines.`);
+  plan.lines.splice(at, 0, l); build(); $(`l${at}-channel`).focus();
+}
+
+const n0 = v => v === null ? '–' : Math.round(v).toLocaleString('en-US');
+const money = v => v === null ? '–' : new Intl.NumberFormat('en-US', { style: 'currency', currency: plan.currency, currencyDisplay: 'narrowSymbol' }).format(v);
+const short = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const table = (caption, head, rows) => el('div', { className: 'scroll', tabIndex: 0 }, el('table', {}, el('caption', { textContent: caption }),
+  el('thead', {}, el('tr', {}, ...head.map(h => el('th', { scope: 'col', textContent: h })))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => c instanceof Node ? c : el('td', { textContent: c })))))));
+
+function update() {
+  const t = Plan.totals(plan), w = Plan.weeks(plan), issues = Plan.checks(plan);
+  $('title').textContent = [plan.client, plan.campaign].filter(Boolean).join(': ') || 'Media plan';
+  $('dates').textContent = w.length ? `${short(plan.start)} to ${short(plan.end)} ${plan.end.slice(0, 4)}, all amounts in ${plan.currency}` : '';
+  const stats = [['Media planned', money(t.planned)], [t.left < 0 ? 'Over budget by' : 'Left to allocate', money(Math.abs(t.left)), t.left < 0], ['Total with agency fee', money(t.cost)], ['Impressions', n0(t.impressions || null)], ['Clicks', n0(t.clicks || null)], ['Leads', n0(t.leads || null)], ['Sales', n0(t.sales || null)]];
+  $('stats').replaceChildren(...stats.map(([k, v, bad]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v, className: bad ? 'over' : '' }))));
+  const names = plan.lines.map(l => Plan.campaignName(plan, l));
+  plan.lines.forEach((l, i) => {
+    const f = Plan.forecast(l);
+    $('out-' + i).replaceChildren(el('code', { textContent: names[i] }), el('div', { textContent: `${f.days} days · ${money(f.daily)} a day · ${n0(f.impressions)} impressions · ${n0(f.clicks)} clicks at ${money(f.cpc)}` + (['Leads', 'Sales'].includes(l.objective) ? ` · ${n0(f.results)} ${l.objective.toLowerCase()} at ${money(f.cpr)}` : '') }));
+  });
+  const parts = [];
+  if (plan.lines.length) {
+    parts.push(table('Forecast', ['Campaign', 'Dates', 'Budget', 'Per day', 'Impressions', 'Clicks', 'CPC', 'Results', 'Cost per result'], plan.lines.map((l, i) => { const f = Plan.forecast(l);
+      return [names[i], f.days ? `${short(l.start)} – ${short(l.end)}` : '–', money(+l.budget || 0), money(f.daily), n0(f.impressions), n0(f.clicks), money(f.cpc), n0(f.results), money(f.cpr)]; })));
+    if (w.length) {
+      const on = v => el('td', { textContent: v ? n0(v) : '', className: v ? 'on' : '' });
+      const total = x => plan.lines.reduce((s, l) => s + Plan.spend(l, x), 0);
+      parts.push(table(`Spend by week (${plan.currency})`, ['Campaign', ...w.map(x => short(x[0]))], [...plan.lines.map((l, i) => [names[i], ...w.map(x => on(Plan.spend(l, x)))]), ['Total', ...w.map(x => n0(total(x)))]]));
+    }
+    const urls = plan.lines.map(l => Plan.trackedUrl(plan, l));
+    if (urls[0]) parts.push(el('h3', { textContent: 'Tracked links' }), ...urls.map((u, i) => el('p', { style: 'overflow-wrap:anywhere;max-width:none' }, el('small', { textContent: names[i] }), u)));
+  } else parts.push(el('p', { className: 'muted', textContent: 'Add a line to start your plan.' }));
+  $('tables').replaceChildren(...parts);
+  $('checkTitle').textContent = issues.length ? `To fix or fill in (${issues.length})` : 'No problems found';
+  $('checks').replaceChildren(...issues.map(x => el('li', { textContent: x })));
+  try { localStorage.setItem(KEY, JSON.stringify(wrap())); } catch { say('This browser is not saving your plan. Use "Save file" before you close the page.'); }
+}
+const wrap = () => ({ kind: 'media-plan', version: 1, data: plan });
+const name = () => $('title').textContent.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'media-plan';
+function download(file, text, type) {
+  const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: file });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const replaceOk = () => !(plan.client || plan.campaign || plan.budget || plan.lines.length) || confirm('This replaces your current plan. Continue?');
+const load = p => { plan = Plan.newPlan(p); build(); };
+
+$('form').addEventListener('submit', e => e.preventDefault());
+$('add').onclick = () => addLine(Plan.newLine({ start: plan.start, end: plan.end }));
+$('print').onclick = () => print();
+$('csv').onclick = () => download(name() + '.csv', Plan.toCsv(plan), 'text/csv');
+$('save').onclick = () => download(name() + '.json', JSON.stringify(wrap(), null, 2), 'application/json');
+$('example').onclick = () => { if (replaceOk()) { load(Plan.EXAMPLE); say('Example loaded. Its prices and rates are made up.'); } };
+$('clear').onclick = () => { if (replaceOk()) { load({}); say('Cleared.'); } };
+$('open').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { const p = Plan.open(JSON.parse(await f.text())); if (replaceOk()) { load(p); say('Opened ' + f.name + '.'); } }
+  catch { say('Could not open that file. Choose a .json file saved from this page or from Campaign Brief Builder.'); }
+};
+let saved = {};
+try { saved = Plan.open(JSON.parse(localStorage.getItem(KEY))); } catch { /* nothing saved yet */ }
+load(saved);
+</script>
+</body>
+</html>
